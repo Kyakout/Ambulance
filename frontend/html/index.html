@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Metropolitan Health Service — Emergency Dispatch &amp; ICU Bed Tracker</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <img id="brand-logo" alt="Metropolitan Health Service Emblem" class="brand-logo" />
+        <div>
+          <h1>Metropolitan Health Service — Emergency Dispatch &amp; ICU Bed Tracker</h1>
+          <p class="subtitle">Real-time mock operations console for hospital capacity &amp; ambulance dispatch</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh Now</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <div id="alert-banner" class="alert-banner hidden" role="status" aria-live="polite"></div>
+
+    <section class="summary-grid" aria-label="Operations Summary">
+      <article class="summary-card card-icu">
+        <span class="card-label">Total Available ICU Beds</span>
+        <strong id="total-icu" class="card-value">—</strong>
+      </article>
+      <article class="summary-card card-trauma">
+        <span class="card-label">Total Trauma Beds</span>
+        <strong id="total-trauma" class="card-value">—</strong>
+      </article>
+      <article class="summary-card card-available">
+        <span class="card-label">Available Ambulances</span>
+        <strong id="total-amb-available" class="card-value">—</strong>
+      </article>
+      <article class="summary-card card-dispatched">
+        <span class="card-label">Dispatched Ambulances</span>
+        <strong id="total-amb-dispatched" class="card-value">—</strong>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Hospital ER &amp; Bed Availability</h2>
+        <span id="hospital-count" class="badge badge-neutral">0 hospitals</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Hospital</th>
+              <th>District</th>
+              <th>ICU Beds Available</th>
+              <th>Trauma Beds Available</th>
+              <th>ER Wait (min)</th>
+              <th>Last Updated</th>
+              <th>ICU Capacity Control</th>
+            </tr>
+          </thead>
+          <tbody id="hospitals-tbody">
+            <tr><td colspan="7" class="empty-cell">Loading hospitals...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Ambulance Fleet</h2>
+        <span id="ambulance-count" class="badge badge-neutral">0 units</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Unit</th>
+              <th>Status</th>
+              <th>GPS Coordinates</th>
+              <th>Assigned Hospital</th>
+              <th>Last Ping</th>
+              <th>Dispatch Action</th>
+            </tr>
+          </thead>
+          <tbody id="ambulances-tbody">
+            <tr><td colspan="6" class="empty-cell">Loading ambulance fleet...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="status-footer">
+    <div class="container footer-inner">
+      <div class="footer-item">
+        <span id="status-dot" class="status-dot dot-pending"></span>
+        <span>API Status: <strong id="api-status">Checking...</strong></span>
+      </div>
+      <div class="footer-item">
+        <span>Served By Backend Container: <code id="backend-hostname">—</code></span>
+      </div>
+      <div class="footer-item">
+        <span>Assets Source: <code id="assets-source">—</code></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/config.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

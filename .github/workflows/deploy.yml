@@ -1,0 +1,90 @@
+name: ECE4307 CI/CD Pipeline (Test & Deploy to AWS ECS)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  AWS_REGION: us-east-1
+  ECS_CLUSTER: amb-cluster
+  ECS_SERVICE: amb-service
+  ECS_TASK_FAMILY: amb-app
+
+jobs:
+  build-and-smoke-test:
+    name: 1. Build Containers & Run Automated Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create CI env file & start stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+
+      - name: Run mandatory smoke test gate
+        run: |
+          sleep 12
+          chmod +x scripts/smoke_test.sh
+          ./scripts/smoke_test.sh http://localhost:8080
+
+      - name: Clean up CI stack
+        if: always()
+        run: docker compose down -v
+
+  deploy-to-aws:
+    name: 2. Push to Amazon ECR & Deploy to ECS Fargate
+    needs: build-and-smoke-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push Backend + Frontend to ECR (Immutable SHA tags)
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/amb/backend:$IMAGE_TAG ./backend
+          docker build -t $ECR_REGISTRY/amb/frontend:$IMAGE_TAG ./frontend
+          docker push $ECR_REGISTRY/amb/backend:$IMAGE_TAG
+          docker push $ECR_REGISTRY/amb/frontend:$IMAGE_TAG
+
+      - name: Register new ECS Task Definition & Roll Out Service
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          aws ecs describe-task-definition --task-definition $ECS_TASK_FAMILY --query "taskDefinition" > td.json
+          python3 -c "
+          import json, os
+          reg, tag = os.environ['ECR_REGISTRY'], os.environ['IMAGE_TAG']
+          with open('td.json') as f: td = json.load(f)
+          for k in ['taskDefinitionArn','revision','status','requiresAttributes','placementConstraints','compatibilities','registeredAt','registeredBy']:
+              td.pop(k, None)
+          for c in td['containerDefinitions']:
+              if c['name'] == 'backend': c['image'] = f'{reg}/amb/backend:{tag}'
+              if c['name'] == 'frontend': c['image'] = f'{reg}/amb/frontend:{tag}'
+          with open('td_new.json', 'w') as f: json.dump(td, f)
+          "
+          NEW_TD=$(aws ecs register-task-definition --cli-input-json file://td_new.json --query "taskDefinition.taskDefinitionArn" --output text)
+          aws ecs update-service --cluster $ECS_CLUSTER --service $ECS_SERVICE --task-definition "$NEW_TD" --force-new-deployment
+          aws ecs wait services-stable --cluster $ECS_CLUSTER --services $ECS_SERVICE
+
+      - name: Verify live AWS deployment
+        env:
+          LIVE_APP_URL: ${{ secrets.LIVE_APP_URL }}
+        run: |
+          chmod +x scripts/smoke_test.sh
+          ./scripts/smoke_test.sh "$LIVE_APP_URL"

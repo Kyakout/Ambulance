@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import socket
@@ -5,6 +6,7 @@ import sys
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
+import redis
 from flask import Flask, jsonify, request
 
 # Configure clean stdout logging so Docker / AWS CloudWatch captures every line
@@ -20,6 +22,76 @@ app = Flask(__name__)
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if not DATABASE_URL:
     logger.error("DATABASE_URL environment variable is not set")
+
+HOSPITALS_CACHE_KEY = "hospitals:beds:all"
+HOSPITALS_CACHE_TTL_SECONDS = 30
+
+_redis_client = None
+_redis_url_cached = None
+
+
+def get_redis_client():
+    global _redis_client, _redis_url_cached
+    redis_url = (os.environ.get("REDIS_URL") or "").strip() or None
+    if not redis_url:
+        _redis_client = None
+        _redis_url_cached = None
+        return None
+    if _redis_client is None or _redis_url_cached != redis_url:
+        _redis_client = redis.Redis.from_url(
+            redis_url,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            decode_responses=True,
+        )
+        _redis_url_cached = redis_url
+    return _redis_client
+
+
+def check_redis_status():
+    client = get_redis_client()
+    if client is None:
+        return "disabled"
+    try:
+        client.ping()
+        return "connected"
+    except Exception as exc:
+        logger.warning("Redis unavailable, falling back to PostgreSQL: %s", exc)
+        return "fallback"
+
+
+def get_cached_hospitals():
+    client = get_redis_client()
+    if client is None:
+        return None
+    try:
+        raw = client.get(HOSPITALS_CACHE_KEY)
+        if not raw:
+            return None
+        return json.loads(raw)
+    except Exception as exc:
+        logger.warning("Redis GET failed, falling back to PostgreSQL: %s", exc)
+        return None
+
+
+def set_cached_hospitals(hospitals):
+    client = get_redis_client()
+    if client is None:
+        return
+    try:
+        client.setex(HOSPITALS_CACHE_KEY, HOSPITALS_CACHE_TTL_SECONDS, json.dumps(hospitals))
+    except Exception as exc:
+        logger.warning("Redis SETEX failed, continuing without cache write: %s", exc)
+
+
+def invalidate_hospitals_cache():
+    client = get_redis_client()
+    if client is None:
+        return
+    try:
+        client.delete(HOSPITALS_CACHE_KEY)
+    except Exception as exc:
+        logger.warning("Redis DELETE failed, continuing without cache invalidation: %s", exc)
 
 
 def get_db_connection():
@@ -73,6 +145,7 @@ def parse_positive_int(value, field_name):
 @app.route("/health", methods=["GET"])
 def health():
     hostname = socket.gethostname()
+    redis_status = check_redis_status()
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
@@ -85,6 +158,7 @@ def health():
                     "service": "dispatch-api",
                     "hostname": hostname,
                     "db": "connected",
+                    "redis": redis_status,
                 }
             ),
             200,
@@ -98,6 +172,7 @@ def health():
                     "service": "dispatch-api",
                     "hostname": hostname,
                     "db": "disconnected",
+                    "redis": redis_status,
                 }
             ),
             500,
@@ -107,6 +182,10 @@ def health():
 @app.route("/api/beds", methods=["GET"])
 def get_beds():
     hostname = socket.gethostname()
+    cached_hospitals = get_cached_hospitals()
+    if cached_hospitals is not None:
+        return jsonify({"hostname": hostname, "hospitals": cached_hospitals, "cache": "hit"}), 200
+
     try:
         with get_db_connection() as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -120,7 +199,8 @@ def get_beds():
                 )
                 rows = cur.fetchall()
         hospitals = [serialize_hospital(row) for row in rows]
-        return jsonify({"hostname": hostname, "hospitals": hospitals}), 200
+        set_cached_hospitals(hospitals)
+        return jsonify({"hostname": hostname, "hospitals": hospitals, "cache": "miss"}), 200
     except Exception as exc:
         logger.error("Failed to fetch hospitals: %s", exc)
         return jsonify({"error": "Database error fetching hospital beds", "hostname": hostname}), 500
@@ -162,6 +242,8 @@ def update_beds():
 
         if row is None:
             return jsonify({"error": "Hospital not found", "hostname": hostname}), 404
+
+        invalidate_hospitals_cache()
 
         logger.info(
             "Updated beds hospital_id=%s name=%s icu_beds=%s trauma_beds=%s er_wait=%s",
@@ -285,6 +367,8 @@ def dispatch_ambulance():
 
                 ambulance_row["assigned_hospital_name"] = hospital_row["name"]
             conn.commit()
+
+        invalidate_hospitals_cache()
 
         logger.info(
             "Dispatched ambulance_id=%s unit_code=%s to hospital_id=%s name=%s (icu_remaining=%s)",

@@ -99,6 +99,10 @@ Every push or pull request to `main` runs `.github/workflows/deploy.yml`:
 3. Registers a new `amb-app` ECS task definition revision and rolls out `amb-service`.
 4. Runs `scripts/smoke_test.sh` against the live URL stored in GitHub Secret `LIVE_APP_URL` (`https://app.martinmedhat.dpdns.org`).
 
+> **CI/CD Operational Notes:**
+> - **ECR Tag Immutability:** `amb/backend` and `amb/frontend` enforce immutable image tags (`${{ github.sha }}`), so re-running an already-pushed commit SHA is rejected by ECR; always trigger new deployments via a fresh commit SHA.
+> - **Cloudflare Bot Fight Mode:** Because Free-tier Bot Fight Mode JS-challenges automated `curl` traffic from cloud datacenter IPs (such as GitHub Actions runners), pause Bot Fight Mode briefly during the post-deploy live `curl` smoke test gate and re-enable immediately afterward.
+
 ## Security Notes
 
 - No credentials, private keys, or origin-lock secret values are stored in this repository.
